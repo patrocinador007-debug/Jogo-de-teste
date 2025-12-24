@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Hand Physics 3D - Fix</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: sans-serif; }
+        #overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); color: white; display: flex;
+            flex-direction: column; justify-content: center; align-items: center; z-index: 100;
+        }
+        button {
+            padding: 20px 40px; font-size: 1.2rem; background: #27ae60;
+            color: white; border: none; border-radius: 8px; cursor: pointer;
+        }
+        button:disabled { background: #555; cursor: not-allowed; }
+        #status { margin-top: 20px; color: #f1c40f; text-align: center; max-width: 80%; }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.158.0/build/three.module.js",
+                "cannon-es": "https://unpkg.com/cannon-es@0.20.0/dist/cannon-es.js"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="overlay">
+        <h1>Hand Physics 3D</h1>
+        <button id="start-btn">ATIVAR CÂMERA E JOGAR</button>
+        <div id="status">Aguardando interação...</div>
+    </div>
+
+    <video id="input_video" style="display:none;" playsinline></video>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import * as CANNON from 'cannon-es';
+
+        // Variáveis de controle
+        const startBtn = document.getElementById('start-btn');
+        const status = document.getElementById('status');
+        const videoElement = document.getElementById('input_video');
+        let isStarted = false;
+
+        // Importação dinâmica do MediaPipe (evita bugs de carregamento)
+        async function loadMediaPipe() {
+            const mpHands = await import('https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js');
+            const mpCamera = await import('https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js');
+            return { Hands: window.Hands, Camera: window.Camera };
+        }
+
+        // --- LÓGICA DO BOTÃO ---
+        startBtn.addEventListener('click', async () => {
+            startBtn.disabled = true;
+            status.innerText = "Solicitando acesso à câmera...";
+
+            try {
+                // 1. Forçar pedido de permissão do navegador
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                videoElement.srcObject = stream;
+
+                // 2. Carregar bibliotecas de IA
+                status.innerText = "Carregando Inteligência Artificial...";
+                const { Hands, Camera } = await loadMediaPipe();
+
+                // 3. Configurar MediaPipe
+                const hands = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                });
+
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+
+                hands.onResults(onResults);
+
+                const camera = new Camera(videoElement, {
+                    onFrame: async () => { await hands.send({image: videoElement}); },
+                    width: 640, height: 480
+                });
+
+                await camera.start();
+                
+                // 4. Iniciar Jogo
+                document.getElementById('overlay').style.display = 'none';
+                isStarted = true;
+                console.log("Sistema iniciado com sucesso!");
+
+            } catch (err) {
+                status.innerText = "ERRO: " + err.message + "\nCertifica-te que estás a usar HTTPS ou localhost.";
+                startBtn.disabled = false;
+                console.error(err);
+            }
+        });
+
+        // --- MOTOR DE JOGO (RESUMIDO PARA TESTE) ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x111111);
+        const camera3D = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        camera3D.position.set(0, 5, 10);
+        camera3D.lookAt(0,0,0);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(5, 10, 5);
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x404040));
+
+        // Objeto de teste (Cubo)
+        const cubeGeo = new THREE.BoxGeometry(2, 2, 2);
+        const cubeMat = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
+        const cube = new THREE.Mesh(cubeGeo, cubeMat);
+        scene.add(cube);
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0][8]; // Ponta do dedo
+                cube.position.x = (0.5 - lm.x) * 20;
+                cube.position.y = (0.5 - lm.y) * 15;
+                cube.position.z = lm.z * 20;
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(isStarted) renderer.render(scene, camera3D);
+        }
+        animate();
+    </script>
+</body>
+</html>
